@@ -1,0 +1,51 @@
+[server]
+enableStaticServing = true
+
+# Pinning the theme here means a browser in dark mode still gets paper, not black.
+[theme]
+base = "light"
+primaryColor = "#B86F12"
+backgroundColor = "#F2E6CB"
+secondaryBackgroundColor = "#FBF4E2"
+textColor = "#2A2118"
+borderColor = "#CDB98E"
+baseRadius = "10px"
+baseFontSize = 17
+font = "Alegreya, Georgia, serif"
+headingFont = "'IM Fell English', Georgia, serif"
+
+[[theme.fontFaces]]
+family = "Alegreya"
+url = "app/static/alegreya-latin-400-normal.woff2"
+weight = 400
+style = "normal"
+
+[[theme.fontFaces]]
+family = "Alegreya"
+url = "app/static/alegreya-latin-400-italic.woff2"
+weight = 400
+style = "italic"
+
+[[theme.fontFaces]]
+family = "Alegreya"
+url = "app/static/alegreya-latin-600-normal.woff2"
+weight = 600
+style = "normal"
+
+[[theme.fontFaces]]
+family = "IM Fell English"
+url = "app/static/im-fell-english-latin-400-normal.woff2"
+weight = 400
+style = "normal"
+
+[[theme.fontFaces]]
+family = "IM Fell English"
+url = "app/static/im-fell-english-latin-400-italic.woff2"
+weight = 400
+style = "italic"
+
+[[theme.fontFaces]]
+family = "La Belle Aurore"
+url = "app/static/la-belle-aurore-latin-400-normal.woff2"
+weight = 400
+style = "normal"

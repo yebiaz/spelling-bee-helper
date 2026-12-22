@@ -72,38 +72,65 @@ def level(trie, pangrams, minSolutions=20, maxSolutions=50):
                 return letters, center, possSolus
 
 
-# picking a level to suit how hard the player wants it
-DIFFICULTY_RANGES = {"easy": (12, 25), "medium": (20, 45), "hard": (35, 80)}
+# Picking a level to suit how hard the player wants it.
+#
+# enable1 is full of words nobody knows, so answer count alone never made an easy
+# puzzle: 4 in 10 "easy" answers were still obscure. Each level now also sets:
+#
+#   floor    the least familiar word it will ask for. Rarer words are left out of the
+#            answers, the way NYT's editor leaves them out. None asks for everything.
+#   pangram  the range the headline pangram's familiarity has to land in
+#   aim      the average familiarity to steer for, out of the attempts made
+LEVELS = {
+    "easy": {"count": (12, 25), "floor": 3.1, "pangram": (3.4, 9), "aim": 4.4},
+    "medium": {"count": (20, 40), "floor": 2.3, "pangram": (2.7, 9), "aim": 3.4},
+    "hard": {"count": (30, 55), "floor": 1.2, "pangram": (1.8, 3.6), "aim": 2.5},
+    "very hard": {"count": (40, 80), "floor": None, "pangram": (-1, 2.4), "aim": 1.2},
+}
 
 
-def levelByDifficulty(trie, pangrams, familiarity=None, difficulty="medium", attempts=30):
-    """Generate several candidate levels and keep the one that best fits.
+def levelByDifficulty(trie, pangrams, familiarity, difficulty="medium", attempts=12):
+    """Generate several candidate levels and keep the one closest to the level's aim.
 
-    Answer count is the first lever: an easy puzzle is a short one. Beyond
-    that, candidates are scored on the average familiarity of their answers,
-    so an easy puzzle is not just short but made of words people know.
+    Returns (letters, center, solutions, tooRare), where tooRare holds the real words
+    this level chose not to ask for, so the game can still recognise them.
     """
-    minSolutions, maxSolutions = DIFFICULTY_RANGES[difficulty]
-
-    if familiarity is None:
-        return level(trie, pangrams, minSolutions, maxSolutions)
+    rules = LEVELS[difficulty]
+    minSolutions, maxSolutions = rules["count"]
+    lowest, highest = rules["pangram"]
+    pangramList = list(pangrams)
 
     best = None
-    bestScore = None
-    for _ in range(attempts):
-        letters, center, solutions = level(trie, pangrams, minSolutions, maxSolutions)
-        average = sum(familiarity(word) for word in solutions) / len(solutions)
+    bestMiss = None
+    found = 0
+    while found < attempts:
+        pangram = random.choice(pangramList)
+        if not lowest <= familiarity(pangram) <= highest:
+            continue
+        # an S fills a hard puzzle with free plurals, which NYT avoids too
+        if difficulty in ("hard", "very hard") and "s" in pangram:
+            continue
+        letters = set(pangram)
+        centers = list(letters)
+        random.shuffle(centers)
 
-        if difficulty == "easy":
-            score = average  # the more familiar the better
-        elif difficulty == "hard":
-            score = -average  # the more obscure the better
-        else:
-            score = -abs(average - 2.6)  # aim for the middle
+        for center in centers:
+            everything = trie.search(letters, center)
+            if len(everything) < minSolutions:
+                continue
+            scores = {word: familiarity(word) for word in everything}
+            floor = rules["floor"]
+            solutions = {w for w in everything if floor is None or scores[w] >= floor}
+            if not minSolutions <= len(solutions) <= maxSolutions:
+                continue
 
-        if bestScore is None or score > bestScore:
-            best = (letters, center, solutions)
-            bestScore = score
+            found += 1
+            average = sum(scores[w] for w in solutions) / len(solutions)
+            miss = abs(average - rules["aim"])
+            if bestMiss is None or miss < bestMiss:
+                best = (letters, center, solutions, everything - solutions)
+                bestMiss = miss
+            break  # one centre per pangram, so the attempts stay varied
 
     return best
 

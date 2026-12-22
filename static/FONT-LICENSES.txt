@@ -1,0 +1,6 @@
+Alegreya        Copyright 2011 The Alegreya Project Authors
+IM Fell English Copyright Igino Marini, distributed by Google Fonts
+La Belle Aurore Copyright 2010 Kimberly Geswein
+
+All three are licensed under the SIL Open Font License, Version 1.1:
+https://openfontlicense.org

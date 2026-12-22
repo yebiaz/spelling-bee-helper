@@ -18,14 +18,31 @@ actually know, or is it LLANO? A logistic-regression model rates every remaining
 common, middling or obscure from its frequency, length, letter pattern and whether it is a
 regular form of a word you already know.
 
-**Hints sized to the word.** Common words get a single letter with no position. Middling
-ones get a letter and where it goes. Obscure ones get the whole thing scrambled, because a
+**Hints sized to the word.** Common words get a single letter with no position, and never
+the centre letter, since you already know it is in there. Middling ones get a letter and where it goes. Obscure ones get the whole thing scrambled, because a
 letter would not have helped.
 
 **Reconciles with NYT's answer list.** NYT does not use one fixed dictionary, so our
 solver finds words they do not count and misses a few they do. Upload a screenshot of
 their hint page and it works out which of our candidates they meant, and tells you what
 shape the answers we are missing are.
+
+**Hives of our own.** Four levels, from everyday words only to an obscure pangram with
+nothing left out. Easier levels skip the words nobody knows. Type one anyway and it earns a
+honey drop.
+
+**Awards.** Pangram, Perfect Pangram, Bingo (an answer starting with each of the seven
+letters), Genius, Genius with no 4-letter words, Genius with no hints, Queen Bee, and Queen
+Bee with no hints. Every five words in a row without a hint earns honey drops, which are kept
+apart from your score so your rank still matches NYT's.
+
+**Definitions.** Hover over a word you have found to see what it means, or click it for the
+full Wiktionary entry.
+
+**Lets you correct it.** Our list will not always agree with NYT's. On an NYT puzzle you can
+remove a word they reject, or type one they accept and add it. Your corrections are saved in
+`my_corrections.json` on your computer and apply to every NYT puzzle after that. On a hosted
+copy they last only for the visit.
 
 ## Running it
 
@@ -58,29 +75,35 @@ python tests.py
 
 ## What's in here
 
-Every file sits in one folder, no subfolders. Keep them together.
+Keep the files together, including the two folders.
 
 ```
-app.py          the interface (Streamlit)
+app.py          the page itself (Streamlit)
+theme.py        the stylesheet, hive, progress bee and award seals
+definitions.py  looking up a found word's definition
+corrections.py  saving the words you add or remove
+definitions.json.gz   the definitions, one line per word
+static/         the drawings and fonts
+.streamlit/     theme colours and fonts
 .gitignore      keeps __pycache__ and local files out of the repo
 hintgrid.py     reading a NYT hint page out of a screenshot
 dictionary.py   loading and filtering enable1.txt
 trie.py         TrieNode, Trie, level generation
 difficulty.py   word frequency + the logistic regression classifier
-game.py         GameSaving: guessing, hints, NYT comparison, scoring
+game.py         GameSaving: guessing, hints, awards, NYT comparison, scoring
 tests.py        the notebook's tests, plus a few more
 enable1.txt     the word list
 ```
 
 ## Get Playing
 
-Pick a random puzzle from the sidebar to practice, or enter today's NYT letters. Type
+Pick a level from the sidebar to practice, or enter today's NYT letters. Type
 guesses in the box under the hive. Open a bucket on the right to see what is left and ask
 for a hint.
 
 ## Notes
 
-> The word list chosen to be used is [enable1](https://github.com/dolph/dictionary). Frequencies come from `wordfreq` (Zipf scale, 0–7).
+> The word list chosen to be used is [enable1](https://github.com/dolph/dictionary). Frequencies come from `wordfreq` (Zipf scale, 0–7). Definitions come from [WordNet 3.1](https://wordnet.princeton.edu) (license in `static/`).
 
 > Not affiliated with, endorsed by, or sponsored by The New York Times.
 > "The New York Times" and "Spelling Bee" are trademarks of The New York Times Company.

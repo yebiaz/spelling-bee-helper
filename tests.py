@@ -6,10 +6,12 @@ Run with:   python tests.py
 import random
 
 from dictionary import loadDictionary
+from definitions import define, loadDefinitions
 from difficulty import trainDifficulty
 from difficulty import wordFreq as wordFreqOf
 from game import GameSaving
-from trie import buildTrie, level, pangramsLeft
+from hintgrid import applyGrid
+from trie import LEVELS, buildTrie, level, levelByDifficulty, pangramsLeft
 
 
 def testTrieMini():
@@ -62,8 +64,154 @@ def testHints(difficulty):
     assert game.revealedSoFar("albumen").count("_") == 6
     scrambled = game.whichHint("albumen", "scrambled")
     assert sorted(scrambled.split()[-1]) == sorted("albumen")
-    assert game.whichHint("albumen", "scrambled") == "Already given scrambled hint for this word"
+    # asking again shows the same scramble and is not charged for
+    spent = game.hintsUsed
+    assert game.whichHint("albumen", "scrambled") == scrambled
+    assert game.hintsUsed == spent == 3
     print("hints ok:", game.revealedSoFar("albumen"))
+
+
+def testRandomLetterNeverCentre(difficulty):
+    for _ in range(200):
+        game = GameSaving({"banana", "albumen"}, set("albumen"), "a", difficulty)
+        for word in ("banana", "albumen"):
+            while True:
+                hint = game.whichHint(word, "randLetter")
+                if not hint.startswith("Random letter"):
+                    break
+                assert hint[-1] != "a", hint
+        assert game.hintsUsed == 3 + 6, "a hint with nothing to give should be free"
+        # a loose letter can still be placed by a bigger hint
+        assert game.whichHint("albumen", "letterAndPos").startswith("Letter ")
+    # a scramble must never be the answer itself
+    assert all(game.scramble("noon") != "noon" for _ in range(200))
+    print("random letter hint never gives the centre letter")
+
+
+def testStreakAndAwards(difficulty):
+    def earned(game):
+        return {a["key"] for a in game.awards() if a["earned"]}
+
+    letters = set("albumen")
+    words = {"album", "albumen", "blame", "lean", "lane", "unable", "enable", "label", "manual"}
+    words = {w for w in words if len(w) >= 4 and set(w) <= letters and "a" in w}
+    game = GameSaving(words, letters, "a", difficulty)
+    assert game.ranking() == "Beginner" and not earned(game)
+
+    order = sorted(words, key=lambda w: (len(w) == 4, w))
+    for word in order[:5]:
+        game.userGuess(word)
+    assert game.streak == 5 and game.honeyDrops == 5
+    total = sum(game.scoreSpecWord(w) for w in game.wordsFound)
+    assert game.totalScore() == total, "honey drops must stay out of the score"
+
+    game.whichHint(order[5], "letterAndPos")
+    assert game.streak == 0 and game.bestStreak == 5
+
+    clean = GameSaving(words, letters, "a", difficulty)
+    for word in order:
+        clean.userGuess(word)
+        clean.awards()
+    assert clean.ranking() == "Queen Bee"
+    assert {"pangram", "perfect", "genius", "longWords", "noHints", "queen", "wildQueen"} <= earned(clean)
+
+    # a hint used before Genius costs the no-hint awards, one used after does not
+    hinted = GameSaving(words, letters, "a", difficulty)
+    hinted.whichHint("album", "scrambled")
+    for word in order:
+        hinted.userGuess(word)
+    assert not {"noHints", "wildQueen"} & earned(hinted) and "queen" in earned(hinted)
+
+    # bingo is about first letters, not pangrams
+    starts = {"album", "lean", "bean", "unable", "male", "enable", "name"}
+    bingo = GameSaving(starts, letters, "a", difficulty)
+    assert bingo.isBingo() and "bingo" not in earned(bingo)
+    bingo.wordsFound = set(starts)
+    assert "bingo" in earned(bingo)
+    assert not GameSaving(starts - {"unable"}, letters, "a", difficulty).isBingo()
+    print("streak, honey drops and awards ok")
+
+
+def testLevelSpread(wholeTrie, myPangrams, difficulty):
+    averages = []
+    for name in LEVELS:
+        rounds = [levelByDifficulty(wholeTrie, myPangrams, difficulty.familiarity, name) for _ in range(4)]
+        for letters, center, solutions, tooRare in rounds:
+            low, high = LEVELS[name]["count"]
+            assert low <= len(solutions) <= high and pangramsLeft(solutions)
+            assert not solutions & tooRare
+            assert solutions | tooRare == wholeTrie.search(letters, center)
+        averages.append(sum(sum(map(difficulty.familiarity, r[2])) / len(r[2]) for r in rounds) / 4)
+    assert all(a - b > 0.4 for a, b in zip(averages, averages[1:])), averages
+    print("levels get steadily harder:", [round(a, 2) for a in averages])
+
+
+def testCountsIncludeFound(difficulty):
+    """NYT's counts cover the whole puzzle, so finding a word must not break them."""
+    game = GameSaving({"album", "albumen", "alum"}, set("albumen"), "a", difficulty)
+    game.userGuess("alum")
+    assert game.twoLetsGiven("al", 3)["status"] == "equal"
+    assert "alum" in game.twoLetsGiven("al", 1)["kept"], "a found word is never set aside"
+
+    game = GameSaving({"album", "albumen", "alum"}, set("albumen"), "a", difficulty)
+    game.userGuess("albumen")
+    report = applyGrid(game, {"al": 2})
+    assert "albumen" in report["kept"] and len(game.solutions) == 2 and not report["gaps"]
+
+    # NYT took a word we set aside: it comes in, the bucket stays the same size
+    aside = game.filteredOut[0]
+    assert "Set aside" in game.userGuess(aside)
+    game.acceptWord(aside)
+    assert aside in game.wordsFound and len(game.solutions) == 2
+
+    # clearing the not-counted list undoes the swap
+    game = GameSaving({"album", "alum", "lean"}, set("albumen"), "a", difficulty)
+    game.twoLetsGiven("al", 1)
+    before = set(game.solutions)
+    game.rejectWord(next(w for w in before if w.startswith("al")))
+    assert game.solutions != before
+    game.clearRejected()
+    assert game.solutions == before and not game.notCounted
+    print("nyt counts include found words, and rejections can be undone")
+
+
+def testCorrections(difficulty):
+    import os
+    import tempfile
+
+    from corrections import loadCorrections, saveCorrections
+
+    game = GameSaving({"album", "lean"}, set("albumen"), "a", difficulty)
+    game.acceptWord("nambe")  # not on our list, NYT took it
+    assert "nambe" in game.wordsFound and len(game.solutions) == 3
+    report = applyGrid(game, {"na": 1, "al": 1})
+    assert {"nambe", "album"} == set(report["kept"])
+
+    game = GameSaving({"album", "lean"}, set("albumen"), "a", difficulty)
+    game.rejectWord("lean")
+    game.acceptWord("lean")  # changed their mind
+    assert "lean" in game.wordsFound and not game.notCounted
+    game.acceptWord("nambe")
+    game.clearConfirmed({"album", "lean"})
+    assert game.solutions == {"album", "lean"} and game.wordsFound == {"lean"}
+
+    path = os.path.join(tempfile.mkdtemp(), "c.json")
+    assert loadCorrections(path) == ([], [])
+    saveCorrections(["lean"], ["nambe"], path)
+    assert loadCorrections(path) == (["lean"], ["nambe"])
+    with open(path, "w") as f:
+        f.write("{broken")
+    assert loadCorrections(path) == ([], [])
+    print("corrections ok: added, removed, saved")
+
+
+def testDefinitions(myDict):
+    definitions = loadDefinitions()
+    common = ["lean", "album", "swore", "went", "baking"]
+    assert all(define(definitions, w).startswith("(") for w in common)
+    assert "look it up" in define(definitions, "zzzz")
+    assert set(definitions) <= myDict
+    print("definitions ok:", f"{len(definitions) / len(myDict):.0%} of the word list")
 
 
 def testNYTCompare(difficulty):
@@ -205,6 +353,12 @@ if __name__ == "__main__":
     testLevel(wholeTrie, myPangrams)
     testGuessing(difficulty)
     testHints(difficulty)
+    testRandomLetterNeverCentre(difficulty)
+    testStreakAndAwards(difficulty)
+    testLevelSpread(wholeTrie, myPangrams, difficulty)
+    testCountsIncludeFound(difficulty)
+    testCorrections(difficulty)
+    testDefinitions(myDict)
     testNYTCompare(difficulty)
     testScoring(difficulty)
     testRare(difficulty)

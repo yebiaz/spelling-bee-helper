@@ -13,10 +13,28 @@ import random
 
 from difficulty import wordFreq
 
+# NYT's own ladder: the share of the puzzle's points each rank needs
+RANKS = [
+    ("Beginner", 0),
+    ("Good Start", 0.02),
+    ("Moving Up", 0.05),
+    ("Good", 0.08),
+    ("Solid", 0.15),
+    ("Nice", 0.25),
+    ("Great", 0.40),
+    ("Amazing", 0.50),
+    ("Genius", 0.70),
+    ("Queen Bee", 1.0),
+]
+
+# finding this many words in a row without a hint earns this many honey drops
+STREAK_LENGTH = 5
+STREAK_BONUS = 5
+
 
 class GameSaving:  # all one class since all use solutions or letters, dont have to keep reusing
 
-    def __init__(self, solutions, letters, center, difficulty):
+    def __init__(self, solutions, letters, center, difficulty, tooRare=()):
         self.solutions = set(solutions)
         self.letters = set(letters)
         self.center = center
@@ -25,6 +43,19 @@ class GameSaving:  # all one class since all use solutions or letters, dont have
         self.difficulty = difficulty
         self.filteredOut = []  # set aside during reconciliation, most likely first
         self.notCounted = set()  # words the player reported NYT does not count
+        self.confirmed = set()  # words the player reported NYT does count
+        self.swaps = {}  # rejected word -> the word promoted in its place (or None)
+
+        # hint bookkeeping. Honey drops are a bonus kept apart from the score, so the
+        # score and rank still line up with what NYT would show.
+        self.hintsUsed = 0
+        self.streak = 0  # words found since the last hint
+        self.bestStreak = 0
+        self.honeyDrops = 0
+        self.tooRare = set(tooRare)  # real words this level chose not to ask for
+        self.bonusFound = set()  # ones of those the player found anyway
+        self.streakCounted = set()  # so a word cannot feed the streak twice
+        self.milestones = set()  # awards that depend on how you got there, kept once earned
 
     # user inputting and checking
     def userGuess(self, wordInput):
@@ -62,10 +93,59 @@ class GameSaving:  # all one class since all use solutions or letters, dont have
             return f"Must use {''.join(sorted(self.letters))}"
         if word in self.solutions:
             self.wordsFound.add(word)
+            self.growStreak(word)
             return "Congrats, found!"
+        if word in self.bonusFound:
+            return "Already found!"
+        if word in self.tooRare:
+            self.bonusFound.add(word)
+            self.honeyDrops += 1
+            return "A real word, but too rare for this hive. Have a honey drop!"
+        if word in self.filteredOut:
+            return "Set aside as a word NYT probably does not count"
         return "Not a valid word"
 
-    # some helpful methods for evaluating how far in game
+    def growStreak(self, word):
+        if word in self.streakCounted:
+            return
+        self.streakCounted.add(word)
+        self.streak += 1
+        self.bestStreak = max(self.bestStreak, self.streak)
+        if self.streak % STREAK_LENGTH == 0:
+            self.honeyDrops += STREAK_BONUS
+
+    def reopen(self, solutions):
+        """Start reconciliation over on the same puzzle, keeping what was found."""
+        self.solutions = (set(solutions) - self.notCounted) | self.wordsFound
+        self.filteredOut = []
+        self.swaps = {word: None for word in self.swaps}
+
+    def acceptWord(self, word):
+        """The player says NYT took a word we were not counting, so count it.
+
+        If reconciliation had set it aside, the least likely unfound word from the
+        same bucket steps out, which keeps the bucket count in step with NYT. If it
+        was rejected earlier, that rejection is undone. Otherwise it is simply new.
+        """
+        self.confirmed.add(word)
+        if word in self.filteredOut:
+            rivals = [w for w in self.wordsLeft() if w[:2] == word[:2] and w not in self.confirmed]
+            # prefer giving up a word of the same length, so the length grid stays right too
+            rivals = [w for w in rivals if len(w) == len(word)] or rivals
+            if rivals:
+                out = min(rivals, key=self.likelihood)
+                self.solutions.discard(out)
+                self.filteredOut.append(out)
+            self.filteredOut.remove(word)
+        standIn = self.swaps.pop(word, None)
+        if standIn in self.solutions and standIn not in self.wordsFound:
+            self.solutions.discard(standIn)
+            self.filteredOut.append(standIn)
+        self.notCounted.discard(word)
+        self.solutions.add(word)
+        self.wordsFound.add(word)
+        self.growStreak(word)
+
     def wordsLeft(self):
         return self.solutions - self.wordsFound
 
@@ -86,7 +166,8 @@ class GameSaving:  # all one class since all use solutions or letters, dont have
         first = first.lower()
         fitLeft = []
 
-        for word in self.wordsLeft():
+        # every answer in the bucket, found ones too: NYT's count is for the whole puzzle
+        for word in self.solutions:
             if word.startswith(first) == False or length != len(word):
                 continue
             fitLeft.append(word)
@@ -98,7 +179,7 @@ class GameSaving:  # all one class since all use solutions or letters, dont have
         fitLeft = []
         firstTwo = firstTwo.lower()
 
-        for word in self.wordsLeft():
+        for word in self.solutions:
             if word.startswith(firstTwo) == False:
                 continue
             fitLeft.append(word)
@@ -110,8 +191,8 @@ class GameSaving:  # all one class since all use solutions or letters, dont have
         if len(fitLeft) < num:  # user error or dictionary lacking
             return {
                 "status": "missing",
-                "msg": f"Uh oh, we have not found {num - len(fitLeft)} word(s) in our dictionary. "
-                       "Recheck NYT hints or it may be our dictionary",
+                "msg": f"We are {num - len(fitLeft)} short of NYT here. Recheck their count, or it is a word our "
+                       "dictionary does not have.",
                 "kept": fitLeft,
                 "forLater": [],
             }
@@ -123,7 +204,7 @@ class GameSaving:  # all one class since all use solutions or letters, dont have
 
             return {
                 "status": "extra",
-                "msg": f"we have found {len(fitLeft)-num} too many word(s) and will use the most common",
+                "msg": f"We had {len(fitLeft)-num} more than NYT, so the least likely are set aside.",
                 "kept": kept,
                 "forLater": forLater,
             }
@@ -143,6 +224,8 @@ class GameSaving:  # all one class since all use solutions or letters, dont have
         answer. familiarity() folds in the stem, so use it when the difficulty
         model is available.
         """
+        if word in self.confirmed:
+            return 99  # the player has seen NYT take it
         if self.difficulty is not None and hasattr(self.difficulty, "familiarity"):
             return self.difficulty.familiarity(word)
         return wordFreq(word)
@@ -152,12 +235,13 @@ class GameSaving:  # all one class since all use solutions or letters, dont have
         # first approach was dictionary but this was shorter as a list of tuples
         WandF = []
         for word in fitWords:
-            WandF.append((self.likelihood(word), word))
+            # a word already found is staying, whatever its frequency
+            WandF.append((word in self.wordsFound, self.likelihood(word), word))
         WandF.sort(reverse=True)  # easier if rev
 
         onlyWords = []
         for word in WandF:
-            onlyWords.append(word[1])
+            onlyWords.append(word[2])
 
         keep = onlyWords[0:num]
         forLater = onlyWords[num:]
@@ -191,6 +275,7 @@ class GameSaving:  # all one class since all use solutions or letters, dont have
 
         self.solutions.discard(word)
         self.wordsFound.discard(word)
+        self.confirmed.discard(word)
         self.notCounted.add(word)
 
         pools = [
@@ -204,61 +289,123 @@ class GameSaving:  # all one class since all use solutions or letters, dont have
             replacement = max(candidates, key=self.likelihood)
             self.filteredOut.remove(replacement)
             self.solutions.add(replacement)
+            self.swaps[word] = replacement
             return {
                 "removed": word,
                 "promoted": replacement,
                 "msg": f"Dropped {word}, brought in {replacement} instead.",
             }
 
+        self.swaps[word] = None
         return {
             "removed": word,
             "promoted": None,
             "msg": f"Dropped {word}. Nothing set aside fits that bucket, so it is one short now.",
         }
 
+    def clearRejected(self):
+        """Undo every rejection, putting stand-in words back where they came from."""
+        for word, standIn in reversed(list(self.swaps.items())):
+            # a stand-in the player has since found has proved itself, so it stays
+            if standIn in self.solutions and standIn not in self.wordsFound:
+                self.solutions.discard(standIn)
+                self.filteredOut.append(standIn)
+            self.solutions.add(word)
+        self.swaps = {}
+        self.notCounted = set()
+
+    def clearConfirmed(self, dictionary):
+        """Forget words only the player vouched for. Ones we know anyway stay."""
+        self.solutions -= self.confirmed - set(dictionary)
+        self.wordsFound &= self.solutions
+        self.confirmed = set()
+
     ## LOGISTIC REGRESSION to leverage for hinting
     def initHint(self, word):
         if word not in self.alreadyHints:
-            # FIX: "positions" = letters already spent on hints, "shown" = positions the player knows
-            self.alreadyHints[word] = {"positions": [], "shown": [], "scrambled": False}
+            # "letters" = positions given as a loose letter, "shown" = positions the
+            # player can place, "free" = positions a bucket heading gave away
+            self.alreadyHints[word] = {"letters": [], "shown": [], "free": [], "scrambled": None}
 
-    def findPos(self, word):
-        posLeft = []
-        for i in range(len(word)):
-            if i not in self.alreadyHints[word]["positions"]:
-                posLeft.append(i)
+    def looseLetters(self, word):
+        """Positions a "random letter" hint may still use.
 
-        if len(posLeft) == 0:
-            return None
-        pos = random.choice(posLeft)
-        self.alreadyHints[word]["positions"].append(pos)
-        return pos
+        Never the centre letter: every answer contains it, so being told it is
+        there is not a hint at all.
+        """
+        tracker = self.alreadyHints[word]
+        spent = set(tracker["letters"]) | set(tracker["shown"]) | set(tracker["free"])
+        return [i for i in range(len(word)) if i not in spent and word[i] != self.center]
+
+    def unplaced(self, word):
+        """Positions a "letter and position" hint may still use. A letter given
+        loosely still counts, because where it goes is new information."""
+        tracker = self.alreadyHints[word]
+        known = set(tracker["shown"]) | set(tracker["free"])
+        return [i for i in range(len(word)) if i not in known]
 
     def whichHint(self, word, hintType="autoDiff"):  # IMPORTANT DESIGN CHOICE
         self.initHint(word)
+        tracker = self.alreadyHints[word]
 
-        difficultySpecWord = self.difficulty.predictDifficulty(word)
-        if hintType == "randLetter" or (hintType == "autoDiff" and difficultySpecWord == 0):
-            pos = self.findPos(word)
-            if pos is None:
+        auto = hintType == "autoDiff"
+        if auto:
+            level = self.difficulty.predictDifficulty(word)
+            hintType = ["randLetter", "letterAndPos", "scrambled"][level]
+            # auto steps up a size when the smaller hint has nothing left to give
+            if hintType == "randLetter" and not self.looseLetters(word):
+                hintType = "letterAndPos"
+            elif hintType == "scrambled" and tracker["scrambled"]:
+                hintType = "letterAndPos"
+
+        if hintType == "randLetter":  # small
+            options = self.looseLetters(word)
+            if not options:
+                return "No loose letters left. Try a bigger hint."
+            pos = random.choice(options)
+            tracker["letters"].append(pos)
+            self.spendHint()
+            return f"Random letter: {word[pos]}"
+
+        if hintType == "letterAndPos":  # med
+            options = self.unplaced(word)
+            if not options:
                 return "All letters have already been revealed!"
-            return f"Random letter: {word[pos]}"  # small
+            pos = random.choice(options)
+            tracker["shown"].append(pos)  # this one the player can place
+            self.spendHint()
+            return f"Letter {pos + 1} is: {word[pos]}"
 
-        elif hintType == "letterAndPos" or (hintType == "autoDiff" and difficultySpecWord == 1):
-            pos = self.findPos(word)
-            if pos is None:
-                return "All letters have already been revealed!"
-            self.alreadyHints[word]["shown"].append(pos)  # this one the player can place
-            return f"Letter {pos + 1} is: {word[pos]}"  # med
+        # big. Asking again shows the same scramble, and does not cost another hint
+        if not tracker["scrambled"]:
+            tracker["scrambled"] = self.scramble(word)
+            self.spendHint()
+        return f"Scrambled: {tracker['scrambled']}"
 
-        else:
-            if self.alreadyHints[word]["scrambled"] == True:
-                return "Already given scrambled hint for this word"
-            else:
-                self.alreadyHints[word]["scrambled"] = True
-                scramble = list(word)
-                random.shuffle(scramble)
-                return f"Scrambled: {''.join(scramble)}"  # big
+    def spendHint(self):
+        self.hintsUsed += 1
+        self.streak = 0
+
+    def scramble(self, word):
+        letters = list(word)
+        while "".join(letters) == word:  # a shuffle can land back on the answer
+            random.shuffle(letters)
+        return "".join(letters)
+
+    def hintSummary(self, word):
+        """Everything hinted about a word so far, so a new hint never hides an old one."""
+        tracker = self.alreadyHints.get(word)
+        if not tracker:
+            return ""
+        parts = []
+        loose = [word[i].upper() for i in tracker["letters"] if i not in tracker["shown"]]
+        if loose:
+            parts.append("has " + ", ".join(loose))
+        if tracker["shown"]:
+            parts.append(", ".join(f"{word[i].upper()} is letter {i + 1}" for i in sorted(tracker["shown"])))
+        if tracker["scrambled"]:
+            parts.append("scrambled: " + tracker["scrambled"].upper())
+        return " · ".join(parts)
 
     # the letters a bucket gives away for free are spent, so hints never waste
     # themselves re-revealing them.
@@ -272,8 +419,8 @@ class GameSaving:  # all one class since all use solutions or letters, dont have
         self.initHint(word)
 
         for i in range(len(prefix)):
-            if i not in self.alreadyHints[word]["positions"]:
-                self.alreadyHints[word]["positions"].append(i)
+            if i not in self.alreadyHints[word]["free"]:
+                self.alreadyHints[word]["free"].append(i)
 
     def bucketDisplay(self, word, prefixLen=0, showLength=True):
         """How a word looks inside a bucket.
@@ -346,17 +493,62 @@ class GameSaving:  # all one class since all use solutions or letters, dont have
             return 0
         return (self.totalScore() / maxScore) * 100
 
+    def pointsFor(self, share):
+        return round(self.maxPossScore() * share)
+
     def ranking(self):
-        percentDone = self.percent()
-        if percentDone <= 10:
-            return "Beginner"
-        elif percentDone <= 30:
-            return "Good"
-        elif percentDone <= 50:
-            return "Great"
-        elif percentDone <= 70:
-            return "Amazing"
-        elif percentDone < 100:
-            return "Genius"
-        else:
+        if self.solutions and not self.wordsLeft():
             return "Queen Bee"
+        score = self.totalScore()
+        rank = "Beginner"
+        for name, share in RANKS[1:-1]:  # Queen Bee is every word, handled above
+            if score > 0 and score >= self.pointsFor(share):
+                rank = name
+        return rank
+
+    # ------------------------------------------------------------------
+    # awards
+    # ------------------------------------------------------------------
+
+    def isBingo(self):
+        """A bingo puzzle has an answer starting with every one of the 7 letters."""
+        return {w[0] for w in self.solutions} == self.letters
+
+    def awards(self):
+        """Every award, whether it is earned, and whether this puzzle offers it."""
+        rank = self.ranking()
+        queen = rank == "Queen Bee"
+        genius = queen or rank == "Genius"
+
+        # these two depend on how you reached Genius, so a hint or a short word
+        # afterwards does not take them away
+        if genius and not any(len(w) == 4 for w in self.wordsFound):
+            self.milestones.add("longWords")
+        if genius and self.hintsUsed == 0:
+            self.milestones.add("noHints")
+        if queen and self.hintsUsed == 0:
+            self.milestones.add("wildQueen")
+
+        pangrams = {w for w in self.solutions if len(set(w)) == 7}
+        perfect = {w for w in pangrams if len(w) == 7}
+        starts = {w[0] for w in self.wordsFound}
+
+        rows = [
+            ("pangram", "Pangram", "Find a word that uses all seven letters",
+             bool(pangrams & self.wordsFound), bool(pangrams)),
+            ("perfect", "Perfect Pangram", "Find a pangram that uses each letter exactly once",
+             bool(perfect & self.wordsFound), bool(perfect)),
+            ("bingo", "Bingo", "Find a word starting with each of the seven letters",
+             self.isBingo() and starts == self.letters, self.isBingo()),
+            ("genius", "Genius", "Reach 70% of the points", genius, True),
+            ("longWords", "No Small Words", "Reach Genius without a single 4-letter word",
+             "longWords" in self.milestones, True),
+            ("noHints", "No Hints", "Reach Genius without using a hint",
+             "noHints" in self.milestones, True),
+            ("queen", "Queen Bee", "Find every word", queen, True),
+            ("wildQueen", "Wild Queen", "Find every word without using a hint",
+             "wildQueen" in self.milestones, True),
+        ]
+        return [
+            {"key": k, "name": n, "how": h, "earned": e, "possible": p} for k, n, h, e, p in rows
+        ]
