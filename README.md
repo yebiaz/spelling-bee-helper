@@ -59,7 +59,7 @@ brew install tesseract              # macOS
 sudo apt install tesseract-ocr      # Linux
 ```
 
-Everything else works without it.
+Everything else works without it. On Streamlit Community Cloud, `packages.txt` installs it.
 
 It opens in your browser at `http://localhost:8501`. Run the command from inside this
 folder — `app.py` imports the other files by name, so it has to be the working directory.
@@ -91,6 +91,7 @@ dictionary.py   loading and filtering enable1.txt
 trie.py         TrieNode, Trie, level generation
 difficulty.py   word frequency + the logistic regression classifier
 game.py         GameSaving: guessing, hints, awards, NYT comparison, scoring
+packages.txt    what Streamlit Community Cloud installs to read screenshots
 tests.py        the notebook's tests, plus a few more
 enable1.txt     the word list
 ```

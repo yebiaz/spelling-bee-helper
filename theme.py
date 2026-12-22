@@ -137,6 +137,41 @@ CSS = f"""
 .blanks {{ font-size: 1.15rem; letter-spacing: .05em; color: {INK}; padding-top: .3rem; white-space: nowrap; }}
 .hintmsg {{ color: {INK_SOFT}; padding-top: .42rem; line-height: 1.3; }}
 
+/* ---------- notices: paper and honey instead of Streamlit's blue, yellow and red ---------- */
+[data-testid="stAlertContainer"] {{
+    background: #F9E3AE !important; border: 1px solid {EDGE}; color: {INK} !important;
+}}
+[data-testid="stAlertContainer"] * {{ color: {INK} !important; }}
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentError"]) {{
+    background: #F3D5C0 !important; border-color: {CLAY};
+}}
+.stApp code {{ background: #F3E3BC; color: {WAX}; }}
+
+/* ---------- screenshot drop area ---------- */
+[data-testid="stFileUploaderDropzone"] {{
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .5rem;
+    min-height: 9.5rem; height: auto; padding: 1.2rem 1rem; text-align: center;
+    background: {PAPER_LIGHT}; border: 2.5px dashed {AMBER}; border-radius: 12px;
+}}
+[data-testid="stFileUploaderDropzone"]:hover {{ background: #FCE9B8; }}
+[data-testid="stFileUploaderDropzone"]::before {{
+    content: "Drop your screenshot here"; font-family: 'IM Fell English', serif; font-size: 1.4rem;
+    line-height: 1.2; color: {INK};
+}}
+/* once a picture is in, the box shrinks back to show it */
+[data-testid="stFileUploaderDropzone"]:has([data-testid="stFileChips"]) {{ min-height: 0; }}
+[data-testid="stFileUploaderDropzone"]:has([data-testid="stFileChips"])::before {{ content: "Screenshot added"; }}
+[data-testid="stFileUploaderDropzone"] button {{ background: {HONEY}; border-color: {AMBER}; color: {INK}; }}
+
+/* notices on paper instead of Streamlit's blue, yellow and red */
+[data-testid="stAlertContainer"] {{
+    background: {PAPER_LIGHT} !important; color: {INK} !important;
+    border: 1px solid {EDGE}; border-left: 5px solid {HONEY};
+}}
+[data-testid="stAlertContainer"] * {{ color: {INK} !important; }}
+[data-testid="stExpander"] a {{ color: {AMBER} !important; }}
+[data-testid="stExpander"] code {{ background: #F6E3B4; color: {INK}; }}
+
 /* ---------- controls ---------- */
 .stButton button, .stFormSubmitButton button, [data-testid="stPopover"] button {{
     background: {PAPER_LIGHT}; border: 1px solid {EDGE}; color: {INK};
@@ -144,7 +179,7 @@ CSS = f"""
 .stButton button:hover, .stFormSubmitButton button:hover, [data-testid="stPopover"] button:hover {{
     background: #F8DC97; border-color: {AMBER}; color: {INK};
 }}
-.stFormSubmitButton button, .st-key-new_puzzle button,
+.stFormSubmitButton button, .st-key-read_shot button,
 .st-key-style_two_active button, .st-key-style_len_active button, .st-key-bucket_active button {{
     background: {HONEY}; border-color: {AMBER}; color: {INK};
 }}

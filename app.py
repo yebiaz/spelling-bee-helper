@@ -248,15 +248,23 @@ def readableGaps(gaps):
 
 def screenshotReader():
     if not OCR_AVAILABLE:
-        st.info(
-            "Screenshot reading needs Tesseract. Install it with `brew install tesseract` "
-            "(macOS) or `sudo apt install tesseract-ocr` (Linux), then "
-            "`pip install pytesseract pillow`. Everything else works without it."
+        html(
+            '<div class="note"><b>Screenshot upload is switched off here.</b> It needs a free program called '
+            "Tesseract to read the picture. Everything else works without it.</div>"
         )
+        with st.expander("How to turn on screenshot upload"):
+            st.markdown(
+                "1. Install Tesseract.\n"
+                "   - Mac: `brew install tesseract`\n"
+                "   - Linux: `sudo apt install tesseract-ocr`\n"
+                "   - Windows: [download the installer](https://github.com/UB-Mannheim/tesseract/wiki)\n"
+                "2. Run `pip install pytesseract pillow`.\n"
+                "3. Stop the app and start it again. The upload box appears here."
+            )
         return
 
     shot = st.file_uploader("Screenshot of NYT's hint page", type=["png", "jpg", "jpeg"])
-    if shot is not None and st.button("Read this screenshot", use_container_width=True):
+    if shot is not None and st.button("Read this screenshot", key="read_shot", use_container_width=True):
         forgetScreenshot()
         try:
             parsed = parseHintGrid(shot)
