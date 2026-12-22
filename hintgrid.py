@@ -30,9 +30,11 @@ try:
     import pytesseract
     from PIL import Image
 
+    # the Python package installs happily without the engine it drives, so ask the engine
+    pytesseract.get_tesseract_version()
     OCR_AVAILABLE = True
     OCR_PROBLEM = None
-except ImportError as err:  # pillow or pytesseract not installed
+except Exception as err:  # pillow, pytesseract or the tesseract engine is missing
     OCR_AVAILABLE = False
     OCR_PROBLEM = str(err)
 
@@ -92,13 +94,32 @@ def _cluster(values, gap):
     return [sum(g) / len(g) for g in groups]
 
 
-def _readGrid(lines):
+# letters OCR mixes up when they are capitals in a plain font
+LOOKALIKES = {"l": "i", "i": "l", "j": "i", "o": "q", "q": "o", "v": "y", "y": "v"}
+
+
+def _snap(ch, letters):
+    """A letter as read, or its lookalike when only that one is in the puzzle."""
+    ch = {"1": "i", "|": "i", "0": "o"}.get(ch, ch).lower()
+    if ch in letters:
+        return ch
+    other = LOOKALIKES.get(ch)
+    return other if other in letters else None
+
+
+def _readGrid(lines, letters):
     """The first-letter x length table, read by column position.
 
     Returns (counts, totals) where counts maps (letter, length) -> count and
     totals maps letter -> the row total NYT printed.
     """
-    rows = [ln for ln in lines if len(ln) > 2 and ln[1]["char"] == ":"]
+    # a row is a label, a colon, then numbers. Bold labels sometimes read double ("Cc:"),
+    # so the colon may be second or third
+    rows = []
+    for ln in lines:
+        colon = next((i for i, c in enumerate(ln[:3]) if c["char"] == ":"), 0)
+        if colon and len(ln) > colon + 1:
+            rows.append(ln[colon - 1 :])
     if not rows:
         return {}, {}, {}
 
@@ -121,7 +142,10 @@ def _readGrid(lines):
             i = min(range(len(centers)), key=lambda k: abs(centers[k] - c["x"]))
             cells[i] += c["char"]
 
-        isSigmaRow = not label.isalpha() or label in "xX" and len(rows) > 1 and ln is rows[-1]
+        # the sigma comes back as Z, X, 2 or anything else, so go by the puzzle: a row
+        # whose label is not one of the 7 letters is the totals row
+        label = _snap(label, letters)
+        isSigmaRow = label is None
         for i, cell in enumerate(cells):
             digits = re.sub(r"\D", "", cell)
             value = int(digits) if digits else 0
@@ -129,11 +153,11 @@ def _readGrid(lines):
                 if isSigmaRow:
                     colTotals["all"] = value
                 else:
-                    rowTotals[label.lower()] = value
+                    rowTotals[label] = value
             elif isSigmaRow:
                 colTotals[lengths[i]] = value
             elif value:
-                counts[(label.lower(), lengths[i])] = value
+                counts[(label, lengths[i])] = value
 
     return counts, rowTotals, colTotals
 
@@ -168,12 +192,14 @@ def parseHintGrid(imageFile):
         match = re.search(label + r"\D{0,3}(\d+)", text, re.IGNORECASE)
         return int(match.group(1)) if match else None
 
-    counts, rowTotals, colTotals = _readGrid(lines)
+    counts, rowTotals, colTotals = _readGrid(lines, set(letters))
 
     # two-letter list, e.g. "CA-8 CH-1 CL-2"
     twoLetters = {}
-    for prefix, count in re.findall(r"\b([A-Za-z]{2})\s*[-–—]\s*(\d+)", text):
-        twoLetters[prefix.lower()] = int(count)
+    for prefix, count in re.findall(r"\b([A-Za-z|1]{2})\s*[-–—]\s*(\d+)", text):
+        pair = [_snap(ch, letters) for ch in prefix]
+        if None not in pair:
+            twoLetters["".join(pair)] = int(count)
 
     return {
         "letters": set(letters),
@@ -266,8 +292,15 @@ def applyGrid(game, twoLetters, gridCounts=None):
     twoLeft = dict(twoLetters)
     gridLeft = dict(gridCounts) if gridCounts else None
 
+    # NYT counts the whole puzzle, so words already found use up their share first
+    for word in game.wordsFound:
+        twoLeft[word[:2]] = twoLeft.get(word[:2], 0) - 1
+        if gridLeft is not None:
+            key = (word[0], len(word))
+            gridLeft[key] = gridLeft.get(key, 0) - 1
+
     candidates = sorted(game.wordsLeft(), key=lambda w: (-game.likelihood(w), w))
-    kept = []
+    kept = sorted(game.wordsFound)
     dropped = []
 
     for word in candidates:
